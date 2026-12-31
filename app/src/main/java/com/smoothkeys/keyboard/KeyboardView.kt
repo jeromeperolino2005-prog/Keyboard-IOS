@@ -37,7 +37,7 @@ private const val ROW_H = 43f
 private const val V_GAP = 9f
 private const val H_GAP = 5.5f
 private const val SIDE = 3.5f
-private const val BOTTOM_PAD = 8f
+private const val BOTTOM_PAD = 0f
 private const val KEY_RADIUS = 5.5f
 
 private const val FADE_MS = 90f
@@ -174,7 +174,6 @@ class KeyboardView @JvmOverloads constructor(
     // state
     private var layer = LAYER_LETTERS
     private var shiftState = 0          // 0 off, 1 shift, 2 caps lock
-    private var autoShifted = false
     private var lastShiftTap = 0L
 
     private val active = SparseArray<Key>(4)
@@ -309,21 +308,7 @@ class KeyboardView @JvmOverloads constructor(
         cancelAll()
         layer = if (startOnNumbers) LAYER_NUMBERS else LAYER_LETTERS
         shiftState = 0
-        autoShifted = false
         invalidate()
-    }
-
-    /** Tinatawag ng service: kailangan ba ng capital sa susunod na letra (simula ng sentence, etc.) */
-    fun setAutoShift(on: Boolean) {
-        if (on && shiftState == 0) {
-            shiftState = 1
-            autoShifted = true
-            invalidate()
-        } else if (!on && shiftState == 1 && autoShifted) {
-            shiftState = 0
-            autoShifted = false
-            invalidate()
-        }
     }
 
     fun cancelAll() {
@@ -736,7 +721,6 @@ class KeyboardView @JvmOverloads constructor(
         val text = if (shiftState > 0) variant.uppercase() else variant
         if (shiftState == 1) {
             shiftState = 0
-            autoShifted = false
         }
         listener?.onText(text)
     }
@@ -747,7 +731,6 @@ class KeyboardView @JvmOverloads constructor(
                 val s = if (shiftState > 0) k.upper else k.lower
                 if (shiftState == 1) {
                     shiftState = 0
-                    autoShifted = false
                 }
                 listener?.onText(s)
             }
@@ -775,7 +758,6 @@ class KeyboardView @JvmOverloads constructor(
             else -> 1
         }
         lastShiftTap = now
-        autoShifted = false
     }
 
     @Suppress("DEPRECATION")

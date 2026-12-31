@@ -36,7 +36,6 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
             val cls = info.inputType and InputType.TYPE_MASK_CLASS
             v.resetState(cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         }
-        updateShift()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -44,27 +43,14 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
         kv?.cancelAll()
     }
 
-    override fun onUpdateSelection(
-        oldSelStart: Int, oldSelEnd: Int,
-        newSelStart: Int, newSelEnd: Int,
-        candidatesStart: Int, candidatesEnd: Int
-    ) {
-        super.onUpdateSelection(
-            oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
-        )
-        updateShift()
-    }
-
     // ------------------------------------------------------------ KeyboardView.Listener
 
     override fun onText(text: String) {
         currentInputConnection?.commitText(text, 1)
-        updateShift()
     }
 
     override fun onBackspace() {
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-        updateShift()
     }
 
     override fun onSwitchKeyboard() {
@@ -77,13 +63,6 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     // ------------------------------------------------------------ helpers
-
-    private fun updateShift() {
-        val info = currentInputEditorInfo ?: return
-        val ic = currentInputConnection ?: return
-        val caps = if (info.inputType != InputType.TYPE_NULL) ic.getCursorCapsMode(info.inputType) else 0
-        kv?.setAutoShift(caps != 0)
-    }
 
     @Suppress("DEPRECATION")
     private fun updateNavigationBar(keyboard: KeyboardView) {
