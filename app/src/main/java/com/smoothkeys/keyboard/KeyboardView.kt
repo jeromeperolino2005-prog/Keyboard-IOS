@@ -37,15 +37,15 @@ private const val LAYER_EMOJI = 3
 
 // Sukat (dp)
 private const val TOP_STRIP = 52f      // lugar para sa popup bubble ng top row
-private const val ROW_H = 43f
-private const val V_GAP = 9f
+private const val ROW_H = 48f
+private const val V_GAP = 10f
 private const val H_GAP = 5.5f
 private const val SIDE = 3.5f
 private const val BOTTOM_PAD = 0f
-private const val KEY_RADIUS = 12f
+private const val KEY_RADIUS = 14f
 
-private const val FADE_MS = 125f
-private const val PRESS_ANIM_MS = 145f
+private const val FADE_MS = 150f
+private const val PRESS_ANIM_MS = 180f
 private const val DOUBLE_TAP_SHIFT_MS = 350L
 private const val DEL_FIRST_DELAY = 400L
 private const val ACCENT_HOLD_DELAY = 400L
@@ -462,7 +462,8 @@ class KeyboardView @JvmOverloads constructor(
         if (k.pressStartedAt == 0L) return 0f
         val t = ((now - k.pressStartedAt) / PRESS_ANIM_MS).coerceIn(0f, 1f)
         if (t < 1f) postInvalidateOnAnimation()
-        val eased = t * t * (3f - 2f * t)
+        val remaining = 1f - t
+        val eased = 1f - remaining * remaining * remaining
         return k.pressFrom + (k.pressTo - k.pressFrom) * eased
     }
 
@@ -482,8 +483,8 @@ class KeyboardView @JvmOverloads constructor(
         val cx = (k.l + k.r) / 2f
         val cy = (k.t + k.b) / 2f
         c.save()
-        c.translate(0f, 0.8f * d * press)
-        val scale = 1f - 0.025f * press
+        c.translate(0f, 1.5f * d * press)
+        val scale = 1f - 0.055f * press
         c.scale(scale, scale, cx, cy)
 
         val radius = KEY_RADIUS * d
@@ -502,22 +503,22 @@ class KeyboardView @JvmOverloads constructor(
         glassPaint.shader = null
 
         if (press > 0f) {
-            fillPaint.color = colorA(pressGlassColor, 0.30f * press)
+            fillPaint.color = colorA(pressGlassColor, 0.44f * press)
             c.drawRoundRect(rect, radius, radius, fillPaint)
         }
 
-        glassEdgePaint.color = glassEdgeColor
+        glassEdgePaint.color = if (press > 0.05f) Color.WHITE else glassEdgeColor
         c.drawRoundRect(rect, radius, radius, glassEdgePaint)
         rect2.set(rect.left + 5f * d, rect.top + 1.5f * d, rect.right - 5f * d, rect.top + 2.3f * d)
         fillPaint.color = colorA(Color.WHITE, if (bgColor == 0xFF1C1C1E.toInt()) 0.30f else 0.72f)
         c.drawRoundRect(rect2, 1f * d, 1f * d, fillPaint)
 
         when (k.type) {
-            T_CHAR -> label(c, if (shiftState > 0) k.upper else k.lower, cx, cy, 23f * d, labelColor)
-            T_SPACE -> label(c, "space", cx, cy, 15f * d, labelColor)
+            T_CHAR -> label(c, if (shiftState > 0) k.upper else k.lower, cx, cy, 25f * d, labelColor)
+            T_SPACE -> label(c, "space", cx, cy, 16f * d, labelColor)
             T_LAYER -> label(c, k.lower, cx, cy, 16f * d, labelColor)
-            T_EMOJI -> label(c, k.lower, cx, cy, 19f * d, labelColor)
-            T_ENTER -> label(c, k.lower, cx, cy, 14f * d, labelColor)
+            T_EMOJI -> label(c, k.lower, cx, cy, 21f * d, labelColor)
+            T_ENTER -> label(c, k.lower, cx, cy, 15f * d, labelColor)
             T_SHIFT -> {
                 c.save()
                 c.translate(cx, cy - 1f * d)
