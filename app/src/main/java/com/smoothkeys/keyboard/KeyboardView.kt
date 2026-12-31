@@ -23,12 +23,13 @@ private const val T_SHIFT = 2
 private const val T_DEL = 3
 private const val T_LAYER = 4
 private const val T_SPACE = 5
-private const val T_ENTER = 6
-private const val T_GLOBE = 7
+private const val T_GLOBE = 6
+private const val T_EMOJI = 7
 
 private const val LAYER_LETTERS = 0
 private const val LAYER_NUMBERS = 1
 private const val LAYER_SYMBOLS = 2
+private const val LAYER_EMOJI = 3
 
 // Sukat (dp)
 private const val TOP_STRIP = 52f      // lugar para sa popup bubble ng top row
@@ -40,8 +41,23 @@ private const val BOTTOM_PAD = 8f
 private const val KEY_RADIUS = 5.5f
 
 private const val FADE_MS = 90f
+private const val PRESS_ANIM_MS = 100f
 private const val DOUBLE_TAP_SHIFT_MS = 350L
 private const val DEL_FIRST_DELAY = 400L
+private const val ACCENT_HOLD_DELAY = 400L
+private const val ACCENT_ITEM_WIDTH = 34f
+private const val ACCENT_POPUP_HEIGHT = 42f
+
+private val ACCENT_VARIANTS = mapOf(
+    "a" to listOf("á", "à", "â", "ä", "ã", "å", "æ"),
+    "c" to listOf("ç"),
+    "e" to listOf("é", "è", "ê", "ë"),
+    "i" to listOf("í", "ì", "î", "ï"),
+    "n" to listOf("ñ"),
+    "o" to listOf("ó", "ò", "ô", "ö", "õ", "œ"),
+    "u" to listOf("ú", "ù", "û", "ü"),
+    "y" to listOf("ý", "ÿ")
+)
 
 private class Key(
     val type: Int,
@@ -63,6 +79,9 @@ private class Key(
     var hb = 0f
 
     var pressed = 0
+    var pressFrom = 0f
+    var pressTo = 0f
+    var pressStartedAt = 0L
 }
 
 private fun chars(s: String, cased: Boolean = false, weight: Float = 1f): List<Key> =
@@ -76,9 +95,12 @@ private fun spacer(w: Float) = Key(T_SPACER, "", "", w)
 private fun bottomRow(layerLabel: String, target: Int): List<Key> = listOf(
     Key(T_LAYER, layerLabel, layerLabel, 1.3f, target),
     Key(T_GLOBE, "", "", 1.3f),
-    Key(T_SPACE, "space", "space", 4.9f),
-    Key(T_ENTER, "return", "return", 2.5f)
+    Key(T_SPACE, "space", "space", 6.1f),
+    Key(T_EMOJI, "😊", "😊", 1.3f, LAYER_EMOJI)
 )
+
+private fun emojiRow(vararg emojis: String): List<Key> =
+    emojis.map { Key(T_CHAR, it, it, 1f) }
 
 private fun buildLetters(): Array<List<Key>> = arrayOf(
     chars("qwertyuiop", cased = true),
@@ -107,6 +129,18 @@ private fun buildSymbols(): Array<List<Key>> = arrayOf(
     bottomRow("ABC", LAYER_LETTERS)
 )
 
+private fun buildEmoji(): Array<List<Key>> = arrayOf(
+    emojiRow("😀", "😃", "😄", "😁", "😆", "😉", "😊", "😍", "🥰", "😘"),
+    emojiRow("😋", "😎", "🤩", "🥳", "😭", "😂", "🤣", "🥹", "😡", "🤔"),
+    emojiRow("👍", "👎", "👏", "🙏", "❤️", "💔", "🔥", "✨", "🎉", "💯"),
+    listOf(
+        Key(T_LAYER, "ABC", "ABC", 1.3f, LAYER_LETTERS),
+        Key(T_GLOBE, "", "", 1.3f),
+        Key(T_SPACE, "space", "space", 6.1f),
+        Key(T_DEL, "", "", 1.3f)
+    )
+)
+
 /**
  * iOS-style na keyboard, direct Canvas rendering (walang allocation sa onDraw),
  * multi-touch, popup bubble na may fade, haptics, shift / caps lock.
@@ -119,7 +153,6 @@ class KeyboardView @JvmOverloads constructor(
     interface Listener {
         fun onText(text: String)
         fun onBackspace()
-        fun onEnter()
         fun onSwitchKeyboard()
     }
 
@@ -131,8 +164,8 @@ class KeyboardView @JvmOverloads constructor(
 
     // layouts (rows) para sa geometry, flat arrays para sa draw / hit-test
     private val layouts: Array<Array<List<Key>>> =
-        arrayOf(buildLetters(), buildNumbers(), buildSymbols())
-    private val flat: Array<Array<Key>> = Array(3) { i ->
+        arrayOf(buildLetters(), buildNumbers(), buildSymbols(), buildEmoji())
+    private val flat: Array<Array<Key>> = Array(4) { i ->
         layouts[i].flatMap { it }.filter { it.type != T_SPACER }.toTypedArray()
     }
 
@@ -143,12 +176,29 @@ class KeyboardView @JvmOverloads constructor(
     private var shiftState = 0          // 0 off, 1 shift, 2 caps lock
     private var autoShifted = false
     private var lastShiftTap = 0L
-    private var enterLabel = "return"
 
     private val active = SparseArray<Key>(4)
     private var delPointer = -1
     private var delCount = 0
+    private var longPressPointer = -1
+    private var longPressKey: Key? = null
+    private var accentPointer = -1
+    private var accentKey: Key? = null
+    private var accentVariants: List<String> = emptyList()
+    private var accentSelectedIndex = 0
     private val ui = Handler(Looper.getMainLooper())
+    private val accentHold = object : Runnable {
+        override fun run() {
+            val key = longPressKey ?: return
+            val variants = ACCENT_VARIANTS[key.lower] ?: return
+            if (active.get(longPressPointer) !== key) return
+            accentPointer = longPressPointer
+            accentKey = key
+            accentVariants = variants
+            accentSelectedIndex = accentIndexAt(key, key.centerX())
+            invalidate()
+        }
+    }
     private val delRepeat = object : Runnable {
         override fun run() {
             if (delPointer == -1) return
@@ -176,6 +226,7 @@ class KeyboardView @JvmOverloads constructor(
     }
     private val rect = RectF()
     private val rect2 = RectF()
+    private val accentRect = RectF()
     private val fm = Paint.FontMetrics()
 
     // icons (naka-scale na sa pixels, naka-center sa 0,0)
@@ -246,17 +297,12 @@ class KeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun keyboardBackgroundColor(): Int = bgColor
+
     fun loadPrefs() {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         hapticsEnabled = p.getBoolean(PREF_HAPTICS, true)
         previewEnabled = p.getBoolean(PREF_PREVIEW, true)
-    }
-
-    fun setEnterLabel(s: String) {
-        if (s != enterLabel) {
-            enterLabel = s
-            invalidate()
-        }
     }
 
     fun resetState(startOnNumbers: Boolean) {
@@ -282,7 +328,9 @@ class KeyboardView @JvmOverloads constructor(
 
     fun cancelAll() {
         stopRepeat()
-        for (i in 0 until active.size()) active.valueAt(i).pressed = 0
+        cancelAccentHold()
+        clearAccentPopup()
+        for (i in 0 until active.size()) setKeyPressed(active.valueAt(i), 0)
         active.clear()
         fadeKey = null
         invalidate()
@@ -348,7 +396,7 @@ class KeyboardView @JvmOverloads constructor(
         if (previewEnabled) {
             for (i in 0 until active.size()) {
                 val k = active.valueAt(i)
-                if (k.type == T_CHAR) drawBubble(c, k, 1f)
+                if (k.type == T_CHAR && active.keyAt(i) != accentPointer) drawBubble(c, k, 1f)
             }
             val fk = fadeKey
             if (fk != null) {
@@ -361,10 +409,28 @@ class KeyboardView @JvmOverloads constructor(
                 }
             }
         }
+        drawAccentPopup(c)
     }
 
     private fun colorA(color: Int, a: Float): Int =
         (color and 0x00FFFFFF) or ((Color.alpha(color) * a).toInt() shl 24)
+
+    private fun blendColors(from: Int, to: Int, amount: Float): Int {
+        val t = amount.coerceIn(0f, 1f)
+        return Color.rgb(
+            (Color.red(from) + (Color.red(to) - Color.red(from)) * t).toInt(),
+            (Color.green(from) + (Color.green(to) - Color.green(from)) * t).toInt(),
+            (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t).toInt()
+        )
+    }
+
+    private fun pressProgress(k: Key, now: Long): Float {
+        if (k.pressStartedAt == 0L) return 0f
+        val t = ((now - k.pressStartedAt) / PRESS_ANIM_MS).coerceIn(0f, 1f)
+        if (t < 1f) postInvalidateOnAnimation()
+        val eased = t * t * (3f - 2f * t)
+        return k.pressFrom + (k.pressTo - k.pressFrom) * eased
+    }
 
     private fun label(c: Canvas, s: String, cx: Float, cy: Float, size: Float, color: Int) {
         textPaint.textSize = size
@@ -374,14 +440,20 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     private fun drawKey(c: Canvas, k: Key) {
-        val pressed = k.pressed > 0
         val special = k.type != T_CHAR && k.type != T_SPACE
         val shiftOn = k.type == T_SHIFT && shiftState > 0
-
-        var fill = if (special) specialColor else charColor
-        if (pressed) fill = if (special) charColor else pressedCharColor
+        val normalFill = if (special) specialColor else charColor
+        val pressedFill = if (special) charColor else pressedCharColor
+        val press = pressProgress(k, SystemClock.uptimeMillis())
+        var fill = blendColors(normalFill, pressedFill, press)
         if (shiftOn) fill = Color.WHITE
         val ink = if (shiftOn) Color.BLACK else labelColor
+
+        val cx = (k.l + k.r) / 2f
+        val cy = (k.t + k.b) / 2f
+        c.save()
+        val scale = 1f + 0.035f * press
+        c.scale(scale, scale, cx, cy)
 
         val radius = KEY_RADIUS * d
         rect.set(k.l, k.t, k.r, k.b)
@@ -395,13 +467,11 @@ class KeyboardView @JvmOverloads constructor(
         fillPaint.color = fill
         c.drawRoundRect(rect, radius, radius, fillPaint)
 
-        val cx = (k.l + k.r) / 2f
-        val cy = (k.t + k.b) / 2f
         when (k.type) {
             T_CHAR -> label(c, if (shiftState > 0) k.upper else k.lower, cx, cy, 23f * d, labelColor)
             T_SPACE -> label(c, "space", cx, cy, 15f * d, labelColor)
-            T_ENTER -> label(c, enterLabel, cx, cy, 16f * d, labelColor)
             T_LAYER -> label(c, k.lower, cx, cy, 16f * d, labelColor)
+            T_EMOJI -> label(c, k.lower, cx, cy, 19f * d, labelColor)
             T_SHIFT -> {
                 c.save()
                 c.translate(cx, cy - 1f * d)
@@ -439,6 +509,7 @@ class KeyboardView @JvmOverloads constructor(
                 c.restore()
             }
         }
+        c.restore()
     }
 
     private fun drawBubble(c: Canvas, k: Key, a: Float) {
@@ -486,6 +557,49 @@ class KeyboardView @JvmOverloads constructor(
         )
     }
 
+    private fun drawAccentPopup(c: Canvas) {
+        val key = accentKey ?: return
+        if (accentVariants.isEmpty()) return
+        val itemWidth = ACCENT_ITEM_WIDTH * d
+        val bounds = accentRectFor(key)
+        fillPaint.color = popupColor
+        c.drawRoundRect(bounds, 8f * d, 8f * d, fillPaint)
+        for (i in accentVariants.indices) {
+            val left = bounds.left + i * itemWidth
+            if (i == accentSelectedIndex) {
+                rect2.set(left + 1f * d, bounds.top + 1f * d, left + itemWidth - 1f * d, bounds.bottom - 1f * d)
+                fillPaint.color = specialColor
+                c.drawRoundRect(rect2, 6f * d, 6f * d, fillPaint)
+            }
+            val letter = accentVariants[i]
+            label(
+                c,
+                if (shiftState > 0) letter.uppercase() else letter,
+                left + itemWidth / 2f,
+                (bounds.top + bounds.bottom) / 2f,
+                21f * d,
+                labelColor
+            )
+        }
+    }
+
+    private fun accentRectFor(key: Key): RectF {
+        val itemWidth = ACCENT_ITEM_WIDTH * d
+        val popupWidth = itemWidth * accentVariants.size
+        val minLeft = 2f * d
+        val maxLeft = maxOf(minLeft, width - popupWidth - 2f * d)
+        val left = (key.centerX() - popupWidth / 2f).coerceIn(minLeft, maxLeft)
+        val top = maxOf(2f * d, key.t - (ACCENT_POPUP_HEIGHT + 10f) * d)
+        accentRect.set(left, top, left + popupWidth, top + ACCENT_POPUP_HEIGHT * d)
+        return accentRect
+    }
+
+    private fun accentIndexAt(key: Key, x: Float): Int {
+        val bounds = accentRectFor(key)
+        return ((x - bounds.left) / (ACCENT_ITEM_WIDTH * d)).toInt()
+            .coerceIn(0, accentVariants.lastIndex)
+    }
+
     // ---------------------------------------------------------------- touch
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -518,7 +632,12 @@ class KeyboardView @JvmOverloads constructor(
     private fun onDown(id: Int, x: Float, y: Float) {
         val k = findKey(x, y) ?: return
         active.put(id, k)
-        k.pressed++
+        setKeyPressed(k, k.pressed + 1)
+        if (k.type == T_CHAR) {
+            longPressPointer = id
+            longPressKey = k
+            ui.postDelayed(accentHold, ACCENT_HOLD_DELAY)
+        }
         if (fadeKey === k) fadeKey = null
         haptic()
         if (k.type == T_DEL) {
@@ -532,12 +651,20 @@ class KeyboardView @JvmOverloads constructor(
 
     private fun onMove(id: Int, x: Float, y: Float) {
         val old = active.get(id) ?: return
+        if (id == accentPointer) {
+            val key = accentKey ?: return
+            accentSelectedIndex = accentIndexAt(key, x)
+            invalidate()
+            return
+        }
         if (old.type == T_DEL) return
-        val k = findKey(x, y) ?: return
+        val k = findKey(x, y)
+        if (id == longPressPointer && k !== old) cancelAccentHold()
+        if (k == null) return
         if (k !== old) {
-            old.pressed = maxOf(0, old.pressed - 1)
+            setKeyPressed(old, old.pressed - 1)
             if (old.type == T_CHAR) startFade(old)
-            k.pressed++
+            setKeyPressed(k, k.pressed + 1)
             active.put(id, k)
             if (fadeKey === k) fadeKey = null
             invalidate()
@@ -547,8 +674,17 @@ class KeyboardView @JvmOverloads constructor(
     private fun onUp(id: Int, x: Float, y: Float, cancel: Boolean) {
         val old = active.get(id) ?: return
         active.remove(id)
-        old.pressed = maxOf(0, old.pressed - 1)
+        setKeyPressed(old, old.pressed - 1)
 
+        if (id == accentPointer) {
+            val variant = accentVariants[accentSelectedIndex]
+            cancelAccentHold()
+            clearAccentPopup()
+            commitAccent(variant)
+            invalidate()
+            return
+        }
+        if (id == longPressPointer) cancelAccentHold()
         if (old.type == T_DEL) {
             if (id == delPointer) stopRepeat()
             invalidate()
@@ -557,6 +693,19 @@ class KeyboardView @JvmOverloads constructor(
         if (old.type == T_CHAR) startFade(old)
         if (!cancel) commit(findKey(x, y) ?: old)
         invalidate()
+    }
+
+    private fun setKeyPressed(key: Key, count: Int) {
+        val now = SystemClock.uptimeMillis()
+        val progress = pressProgress(key, now)
+        val wasPressed = key.pressed > 0
+        key.pressed = maxOf(0, count)
+        val isPressed = key.pressed > 0
+        if (wasPressed != isPressed) {
+            key.pressFrom = progress
+            key.pressTo = if (isPressed) 1f else 0f
+            key.pressStartedAt = now
+        }
     }
 
     private fun startFade(k: Key) {
@@ -568,6 +717,28 @@ class KeyboardView @JvmOverloads constructor(
     private fun stopRepeat() {
         delPointer = -1
         ui.removeCallbacks(delRepeat)
+    }
+
+    private fun cancelAccentHold() {
+        ui.removeCallbacks(accentHold)
+        longPressPointer = -1
+        longPressKey = null
+    }
+
+    private fun clearAccentPopup() {
+        accentPointer = -1
+        accentKey = null
+        accentVariants = emptyList()
+        accentSelectedIndex = 0
+    }
+
+    private fun commitAccent(variant: String) {
+        val text = if (shiftState > 0) variant.uppercase() else variant
+        if (shiftState == 1) {
+            shiftState = 0
+            autoShifted = false
+        }
+        listener?.onText(text)
     }
 
     private fun commit(k: Key) {
@@ -582,8 +753,11 @@ class KeyboardView @JvmOverloads constructor(
             }
             // tapat lang: space = isang space, wala nang kusang dagdag
             T_SPACE -> listener?.onText(" ")
-            T_ENTER -> listener?.onEnter()
             T_GLOBE -> listener?.onSwitchKeyboard()
+            T_EMOJI -> {
+                cancelAll()
+                layer = k.target
+            }
             T_SHIFT -> toggleShift()
             T_LAYER -> {
                 cancelAll()
@@ -616,6 +790,9 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         stopRepeat()
+        cancelAccentHold()
         super.onDetachedFromWindow()
     }
+
+    private fun Key.centerX(): Float = (l + r) / 2f
 }
