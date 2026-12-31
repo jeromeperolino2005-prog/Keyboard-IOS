@@ -62,6 +62,12 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    override fun onEnter() {
+        if (!sendDefaultEditorAction(true)) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }
+    }
+
     // ------------------------------------------------------------ helpers
 
     @Suppress("DEPRECATION")
@@ -78,7 +84,7 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
             val lightNavigationBar = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             val currentFlags = imeWindow.decorView.systemUiVisibility
             imeWindow.decorView.systemUiVisibility =
-                if (color == 0xFFD2D5DB.toInt()) currentFlags or lightNavigationBar
+                if (color == 0xFFD5D5DA.toInt()) currentFlags or lightNavigationBar
                 else currentFlags and lightNavigationBar.inv()
         }
     }

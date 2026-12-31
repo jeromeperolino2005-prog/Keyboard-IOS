@@ -4,13 +4,14 @@ iOS-style na Android keyboard. Native Kotlin, Canvas ang gumuguhit ng keys (wala
 
 ## Features
 - Liquid Glass-inspired na rounded keys, soft highlights at shadows, light at dark mode
-- Emoji shortcut sa kaliwang bahagi ng bottom row
+- Emoji shortcut sa kaliwa at 40 emoji sa emoji panel
 - Popup bubble kapag pumipindot ng letra, may fade-out
 - Long-press sa ilang letra para pumili ng accented character (á, é, ñ, at iba pa)
 - Multi-touch: puwedeng mabilis mag-type gamit ang dalawang hinlalaki
 - Commit sa pag-release ng daliri, puwede kang mag-slide papunta sa katabing key
 - Shift: isang tap = isang capital, double tap = caps lock; walang automatic capitalization
 - Backspace na may hold-to-repeat na bumibilis
+- Return key para magpadala ng editor action o maglagay ng bagong linya
 - 123 / #+= layers, emoji panel, globe key para magpalit ng keyboard
 - Smooth na press animation at fade ng preview bubble
 - Haptic vibration (puwedeng i-off sa app)

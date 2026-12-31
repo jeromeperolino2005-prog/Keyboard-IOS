@@ -28,6 +28,7 @@ private const val T_LAYER = 4
 private const val T_SPACE = 5
 private const val T_GLOBE = 6
 private const val T_EMOJI = 7
+private const val T_ENTER = 8
 
 private const val LAYER_LETTERS = 0
 private const val LAYER_NUMBERS = 1
@@ -96,10 +97,11 @@ private fun chars(s: String, cased: Boolean = false, weight: Float = 1f): List<K
 private fun spacer(w: Float) = Key(T_SPACER, "", "", w)
 
 private fun bottomRow(layerLabel: String, target: Int): List<Key> = listOf(
-    Key(T_EMOJI, "😊", "😊", 1.3f, LAYER_EMOJI),
-    Key(T_LAYER, layerLabel, layerLabel, 1.3f, target),
-    Key(T_GLOBE, "", "", 1.3f),
-    Key(T_SPACE, "space", "space", 6.1f)
+    Key(T_EMOJI, "😊", "😊", 1.2f, LAYER_EMOJI),
+    Key(T_LAYER, layerLabel, layerLabel, 1.2f, target),
+    Key(T_GLOBE, "", "", 1.2f),
+    Key(T_SPACE, "space", "space", 4.8f),
+    Key(T_ENTER, "return", "return", 1.6f)
 )
 
 private fun emojiRow(vararg emojis: String): List<Key> =
@@ -135,12 +137,14 @@ private fun buildSymbols(): Array<List<Key>> = arrayOf(
 private fun buildEmoji(): Array<List<Key>> = arrayOf(
     emojiRow("😀", "😃", "😄", "😁", "😆", "😉", "😊", "😍", "🥰", "😘"),
     emojiRow("😋", "😎", "🤩", "🥳", "😭", "😂", "🤣", "🥹", "😡", "🤔"),
+    emojiRow("🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯"),
     emojiRow("👍", "👎", "👏", "🙏", "❤️", "💔", "🔥", "✨", "🎉", "💯"),
     listOf(
-        Key(T_LAYER, "ABC", "ABC", 1.3f, LAYER_LETTERS),
-        Key(T_GLOBE, "", "", 1.3f),
-        Key(T_SPACE, "space", "space", 6.1f),
-        Key(T_DEL, "", "", 1.3f)
+        Key(T_LAYER, "ABC", "ABC", 1f, LAYER_LETTERS),
+        Key(T_GLOBE, "", "", 1f),
+        Key(T_SPACE, "space", "space", 5f),
+        Key(T_DEL, "", "", 1.2f),
+        Key(T_ENTER, "return", "return", 1.8f)
     )
 )
 
@@ -157,6 +161,7 @@ class KeyboardView @JvmOverloads constructor(
         fun onText(text: String)
         fun onBackspace()
         fun onSwitchKeyboard()
+        fun onEnter()
     }
 
     var listener: Listener? = null
@@ -172,7 +177,11 @@ class KeyboardView @JvmOverloads constructor(
         layouts[i].flatMap { it }.filter { it.type != T_SPACER }.toTypedArray()
     }
 
-    private val totalHeight = (TOP_STRIP + 4 * ROW_H + 3 * V_GAP + BOTTOM_PAD) * d
+    private val maxRows = layouts.maxOf { it.size }
+    private val maxHeight = heightForRows(maxRows)
+
+    private fun heightForRows(rows: Int): Float =
+        (TOP_STRIP + rows * ROW_H + (rows - 1) * V_GAP + BOTTOM_PAD) * d
 
     // state
     private var layer = LAYER_LETTERS
@@ -289,44 +298,44 @@ class KeyboardView @JvmOverloads constructor(
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         if (night) {
-            bgColor = 0xFF18212D.toInt()
-            specialColor = 0xFF29394B.toInt()
+            bgColor = 0xFF1C1C1E.toInt()
+            specialColor = 0xFF303034.toInt()
             labelColor = Color.WHITE
             shadowColor = 0xFF000000.toInt()
-            popupColor = 0xFF344354.toInt()
-            glassEdgeColor = 0x70FFFFFF
-            pressGlassColor = 0xFF9ACBFF.toInt()
+            popupColor = 0xFF45454A.toInt()
+            glassEdgeColor = 0x8FFFFFFF.toInt()
+            pressGlassColor = Color.WHITE
             backgroundPaint.shader = LinearGradient(
-                0f, 0f, 0f, totalHeight,
-                0xFF202C3A.toInt(), 0xFF111923.toInt(), Shader.TileMode.CLAMP
+                0f, 0f, 0f, maxHeight,
+                0xFF29292D.toInt(), 0xFF17171A.toInt(), Shader.TileMode.CLAMP
             )
             normalGlassShader = LinearGradient(
                 0f, 0f, 0f, ROW_H * d,
-                0x62FFFFFF, 0x28A8C9FF, Shader.TileMode.CLAMP
+                0x5DFFFFFF, 0x26FFFFFF, Shader.TileMode.CLAMP
             )
             specialGlassShader = LinearGradient(
                 0f, 0f, 0f, ROW_H * d,
-                0x55C6E2FF, 0x3280A7D8, Shader.TileMode.CLAMP
+                0x48FFFFFF, 0x21FFFFFF, Shader.TileMode.CLAMP
             )
         } else {
-            bgColor = 0xFFC5D0DF.toInt()
-            specialColor = 0xFFD5E0EF.toInt()
-            labelColor = 0xFF17202C.toInt()
-            shadowColor = 0xFF62748A.toInt()
-            popupColor = 0xFFEAF2FC.toInt()
+            bgColor = 0xFFD5D5DA.toInt()
+            specialColor = 0xFFC7C7CC.toInt()
+            labelColor = 0xFF1C1C1E.toInt()
+            shadowColor = 0xFF7F7F85.toInt()
+            popupColor = 0xFFF2F2F7.toInt()
             glassEdgeColor = 0xBFFFFFFF.toInt()
-            pressGlassColor = 0xFF5D9CE6.toInt()
+            pressGlassColor = Color.WHITE
             backgroundPaint.shader = LinearGradient(
-                0f, 0f, 0f, totalHeight,
-                0xFFDCE6F3.toInt(), 0xFFB8C6D9.toInt(), Shader.TileMode.CLAMP
+                0f, 0f, 0f, maxHeight,
+                0xFFE4E4E8.toInt(), 0xFFC8C8CE.toInt(), Shader.TileMode.CLAMP
             )
             normalGlassShader = LinearGradient(
                 0f, 0f, 0f, ROW_H * d,
-                0xF2FFFFFF.toInt(), 0xBDE7F0FC.toInt(), Shader.TileMode.CLAMP
+                0xF7FFFFFF.toInt(), 0xDDD9D9E0.toInt(), Shader.TileMode.CLAMP
             )
             specialGlassShader = LinearGradient(
                 0f, 0f, 0f, ROW_H * d,
-                0xE8F8FBFF.toInt(), 0xADD1DDF0.toInt(), Shader.TileMode.CLAMP
+                0xEAF7F7FA.toInt(), 0xC8C8CDD6.toInt(), Shader.TileMode.CLAMP
             )
         }
         backgroundPaint.color = bgColor
@@ -345,6 +354,7 @@ class KeyboardView @JvmOverloads constructor(
         cancelAll()
         layer = if (startOnNumbers) LAYER_NUMBERS else LAYER_LETTERS
         shiftState = 0
+        requestLayout()
         invalidate()
     }
 
@@ -361,7 +371,10 @@ class KeyboardView @JvmOverloads constructor(
     // ---------------------------------------------------------------- layout
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), totalHeight.toInt())
+        setMeasuredDimension(
+            MeasureSpec.getSize(widthSpec),
+            heightForRows(layouts[layer].size).toInt()
+        )
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -395,7 +408,7 @@ class KeyboardView @JvmOverloads constructor(
                         k.hl = x
                         k.hr = x1
                         k.ht = if (ri == 0) rt - 10f * d else rt - vGap / 2f
-                        k.hb = if (ri == layout.lastIndex) totalHeight else rb + vGap / 2f
+                        k.hb = if (ri == layout.lastIndex) heightForRows(layout.size) else rb + vGap / 2f
                         if (first == null) first = k
                         last = k
                     }
@@ -411,6 +424,14 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onDraw(c: Canvas) {
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+        rect2.set(3f * d, 3f * d, width - 3f * d, height - 3f * d)
+        fillPaint.color = colorA(Color.WHITE, if (bgColor == 0xFF1C1C1E.toInt()) 0.045f else 0.14f)
+        c.drawRoundRect(rect2, 22f * d, 22f * d, fillPaint)
+        glassEdgePaint.color = colorA(
+            Color.WHITE,
+            if (bgColor == 0xFF1C1C1E.toInt()) 0.11f else 0.34f
+        )
+        c.drawRoundRect(rect2, 22f * d, 22f * d, glassEdgePaint)
 
         val keys = flat[layer]
         for (i in keys.indices) drawKey(c, keys[i])
@@ -488,7 +509,7 @@ class KeyboardView @JvmOverloads constructor(
         glassEdgePaint.color = glassEdgeColor
         c.drawRoundRect(rect, radius, radius, glassEdgePaint)
         rect2.set(rect.left + 5f * d, rect.top + 1.5f * d, rect.right - 5f * d, rect.top + 2.3f * d)
-        fillPaint.color = colorA(Color.WHITE, if (bgColor == 0xFF18212D.toInt()) 0.30f else 0.72f)
+        fillPaint.color = colorA(Color.WHITE, if (bgColor == 0xFF1C1C1E.toInt()) 0.30f else 0.72f)
         c.drawRoundRect(rect2, 1f * d, 1f * d, fillPaint)
 
         when (k.type) {
@@ -496,6 +517,7 @@ class KeyboardView @JvmOverloads constructor(
             T_SPACE -> label(c, "space", cx, cy, 15f * d, labelColor)
             T_LAYER -> label(c, k.lower, cx, cy, 16f * d, labelColor)
             T_EMOJI -> label(c, k.lower, cx, cy, 19f * d, labelColor)
+            T_ENTER -> label(c, k.lower, cx, cy, 14f * d, labelColor)
             T_SHIFT -> {
                 c.save()
                 c.translate(cx, cy - 1f * d)
@@ -777,15 +799,21 @@ class KeyboardView @JvmOverloads constructor(
             T_SPACE -> listener?.onText(" ")
             T_GLOBE -> listener?.onSwitchKeyboard()
             T_EMOJI -> {
-                cancelAll()
-                layer = k.target
+                changeLayer(k.target)
             }
             T_SHIFT -> toggleShift()
             T_LAYER -> {
-                cancelAll()
-                layer = k.target
+                changeLayer(k.target)
             }
+            T_ENTER -> listener?.onEnter()
         }
+    }
+
+    private fun changeLayer(target: Int) {
+        cancelAll()
+        layer = target
+        requestLayout()
+        invalidate()
     }
 
     private fun toggleShift() {
