@@ -4,9 +4,12 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -38,10 +41,10 @@ private const val V_GAP = 9f
 private const val H_GAP = 5.5f
 private const val SIDE = 3.5f
 private const val BOTTOM_PAD = 0f
-private const val KEY_RADIUS = 5.5f
+private const val KEY_RADIUS = 12f
 
-private const val FADE_MS = 90f
-private const val PRESS_ANIM_MS = 100f
+private const val FADE_MS = 125f
+private const val PRESS_ANIM_MS = 145f
 private const val DOUBLE_TAP_SHIFT_MS = 350L
 private const val DEL_FIRST_DELAY = 400L
 private const val ACCENT_HOLD_DELAY = 400L
@@ -93,10 +96,10 @@ private fun chars(s: String, cased: Boolean = false, weight: Float = 1f): List<K
 private fun spacer(w: Float) = Key(T_SPACER, "", "", w)
 
 private fun bottomRow(layerLabel: String, target: Int): List<Key> = listOf(
+    Key(T_EMOJI, "😊", "😊", 1.3f, LAYER_EMOJI),
     Key(T_LAYER, layerLabel, layerLabel, 1.3f, target),
     Key(T_GLOBE, "", "", 1.3f),
-    Key(T_SPACE, "space", "space", 6.1f),
-    Key(T_EMOJI, "😊", "😊", 1.3f, LAYER_EMOJI)
+    Key(T_SPACE, "space", "space", 6.1f)
 )
 
 private fun emojiRow(vararg emojis: String): List<Key> =
@@ -213,6 +216,12 @@ class KeyboardView @JvmOverloads constructor(
 
     // paints (isang beses lang ginawa)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.8f * d
+    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -226,6 +235,7 @@ class KeyboardView @JvmOverloads constructor(
     private val rect = RectF()
     private val rect2 = RectF()
     private val accentRect = RectF()
+    private val keyShaderMatrix = Matrix()
     private val fm = Paint.FontMetrics()
 
     // icons (naka-scale na sa pixels, naka-center sa 0,0)
@@ -235,12 +245,14 @@ class KeyboardView @JvmOverloads constructor(
 
     // theme
     private var bgColor = 0
-    private var charColor = 0
     private var specialColor = 0
-    private var pressedCharColor = 0
     private var labelColor = 0
     private var shadowColor = 0
     private var popupColor = 0
+    private var glassEdgeColor = 0
+    private var pressGlassColor = 0
+    private var normalGlassShader: LinearGradient? = null
+    private var specialGlassShader: LinearGradient? = null
 
     init {
         val s = 9f * d
@@ -277,22 +289,47 @@ class KeyboardView @JvmOverloads constructor(
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         if (night) {
-            bgColor = 0xFF1C1C1E.toInt()
-            charColor = 0xFF505052.toInt()
-            specialColor = 0xFF343436.toInt()
-            pressedCharColor = 0xFF6A6A6C.toInt()
+            bgColor = 0xFF18212D.toInt()
+            specialColor = 0xFF29394B.toInt()
             labelColor = Color.WHITE
             shadowColor = 0xFF000000.toInt()
-            popupColor = 0xFF6A6A6C.toInt()
+            popupColor = 0xFF344354.toInt()
+            glassEdgeColor = 0x70FFFFFF
+            pressGlassColor = 0xFF9ACBFF.toInt()
+            backgroundPaint.shader = LinearGradient(
+                0f, 0f, 0f, totalHeight,
+                0xFF202C3A.toInt(), 0xFF111923.toInt(), Shader.TileMode.CLAMP
+            )
+            normalGlassShader = LinearGradient(
+                0f, 0f, 0f, ROW_H * d,
+                0x62FFFFFF, 0x28A8C9FF, Shader.TileMode.CLAMP
+            )
+            specialGlassShader = LinearGradient(
+                0f, 0f, 0f, ROW_H * d,
+                0x55C6E2FF, 0x3280A7D8, Shader.TileMode.CLAMP
+            )
         } else {
-            bgColor = 0xFFD2D5DB.toInt()
-            charColor = Color.WHITE
-            specialColor = 0xFFAAB0BC.toInt()
-            pressedCharColor = 0xFFAAB0BC.toInt()
-            labelColor = Color.BLACK
-            shadowColor = 0xFF8A8D93.toInt()
-            popupColor = Color.WHITE
+            bgColor = 0xFFC5D0DF.toInt()
+            specialColor = 0xFFD5E0EF.toInt()
+            labelColor = 0xFF17202C.toInt()
+            shadowColor = 0xFF62748A.toInt()
+            popupColor = 0xFFEAF2FC.toInt()
+            glassEdgeColor = 0xBFFFFFFF.toInt()
+            pressGlassColor = 0xFF5D9CE6.toInt()
+            backgroundPaint.shader = LinearGradient(
+                0f, 0f, 0f, totalHeight,
+                0xFFDCE6F3.toInt(), 0xFFB8C6D9.toInt(), Shader.TileMode.CLAMP
+            )
+            normalGlassShader = LinearGradient(
+                0f, 0f, 0f, ROW_H * d,
+                0xF2FFFFFF.toInt(), 0xBDE7F0FC.toInt(), Shader.TileMode.CLAMP
+            )
+            specialGlassShader = LinearGradient(
+                0f, 0f, 0f, ROW_H * d,
+                0xE8F8FBFF.toInt(), 0xADD1DDF0.toInt(), Shader.TileMode.CLAMP
+            )
         }
+        backgroundPaint.color = bgColor
         invalidate()
     }
 
@@ -373,7 +410,7 @@ class KeyboardView @JvmOverloads constructor(
     // ---------------------------------------------------------------- drawing
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(bgColor)
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
 
         val keys = flat[layer]
         for (i in keys.indices) drawKey(c, keys[i])
@@ -400,15 +437,6 @@ class KeyboardView @JvmOverloads constructor(
     private fun colorA(color: Int, a: Float): Int =
         (color and 0x00FFFFFF) or ((Color.alpha(color) * a).toInt() shl 24)
 
-    private fun blendColors(from: Int, to: Int, amount: Float): Int {
-        val t = amount.coerceIn(0f, 1f)
-        return Color.rgb(
-            (Color.red(from) + (Color.red(to) - Color.red(from)) * t).toInt(),
-            (Color.green(from) + (Color.green(to) - Color.green(from)) * t).toInt(),
-            (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t).toInt()
-        )
-    }
-
     private fun pressProgress(k: Key, now: Long): Float {
         if (k.pressStartedAt == 0L) return 0f
         val t = ((now - k.pressStartedAt) / PRESS_ANIM_MS).coerceIn(0f, 1f)
@@ -427,30 +455,41 @@ class KeyboardView @JvmOverloads constructor(
     private fun drawKey(c: Canvas, k: Key) {
         val special = k.type != T_CHAR && k.type != T_SPACE
         val shiftOn = k.type == T_SHIFT && shiftState > 0
-        val normalFill = if (special) specialColor else charColor
-        val pressedFill = if (special) charColor else pressedCharColor
         val press = pressProgress(k, SystemClock.uptimeMillis())
-        var fill = blendColors(normalFill, pressedFill, press)
-        if (shiftOn) fill = Color.WHITE
         val ink = if (shiftOn) Color.BLACK else labelColor
 
         val cx = (k.l + k.r) / 2f
         val cy = (k.t + k.b) / 2f
         c.save()
-        val scale = 1f + 0.035f * press
+        c.translate(0f, 0.8f * d * press)
+        val scale = 1f - 0.025f * press
         c.scale(scale, scale, cx, cy)
 
         val radius = KEY_RADIUS * d
         rect.set(k.l, k.t, k.r, k.b)
 
-        // anino sa ilalim, parang iOS
-        rect.offset(0f, 1.2f * d)
-        fillPaint.color = colorA(shadowColor, if (shadowColor == 0xFF000000.toInt()) 0.55f else 0.65f)
+        rect.offset(0f, 2f * d)
+        fillPaint.color = colorA(shadowColor, if (shadowColor == 0xFF000000.toInt()) 0.34f else 0.28f)
         c.drawRoundRect(rect, radius, radius, fillPaint)
-        rect.offset(0f, -1.2f * d)
+        rect.offset(0f, -2f * d)
 
-        fillPaint.color = fill
-        c.drawRoundRect(rect, radius, radius, fillPaint)
+        keyShaderMatrix.setTranslate(0f, k.t)
+        val shader = if (special) specialGlassShader else normalGlassShader
+        shader?.setLocalMatrix(keyShaderMatrix)
+        glassPaint.shader = shader
+        c.drawRoundRect(rect, radius, radius, glassPaint)
+        glassPaint.shader = null
+
+        if (press > 0f) {
+            fillPaint.color = colorA(pressGlassColor, 0.30f * press)
+            c.drawRoundRect(rect, radius, radius, fillPaint)
+        }
+
+        glassEdgePaint.color = glassEdgeColor
+        c.drawRoundRect(rect, radius, radius, glassEdgePaint)
+        rect2.set(rect.left + 5f * d, rect.top + 1.5f * d, rect.right - 5f * d, rect.top + 2.3f * d)
+        fillPaint.color = colorA(Color.WHITE, if (bgColor == 0xFF18212D.toInt()) 0.30f else 0.72f)
+        c.drawRoundRect(rect2, 1f * d, 1f * d, fillPaint)
 
         when (k.type) {
             T_CHAR -> label(c, if (shiftState > 0) k.upper else k.lower, cx, cy, 23f * d, labelColor)
