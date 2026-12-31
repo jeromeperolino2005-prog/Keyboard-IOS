@@ -19,6 +19,7 @@ import android.widget.TextView
 const val PREFS_NAME = "smoothkeys_prefs"
 const val PREF_HAPTICS = "haptics"
 const val PREF_PREVIEW = "preview"
+const val PREF_RETURN = "show_return"
 
 class SetupActivity : Activity() {
 
@@ -69,6 +70,12 @@ class SetupActivity : Activity() {
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(PREF_PREVIEW, on).apply() }
         })
 
+        root.addView(CheckBox(this).apply {
+            text = "Ipakita ang return key (naka-off = mas malapad ang space bar)"
+            isChecked = prefs.getBoolean(PREF_RETURN, false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(PREF_RETURN, on).apply() }
+        })
+
         root.addView(TextView(this).apply {
             text = "Test dito:"
             textSize = 18f
@@ -77,7 +84,8 @@ class SetupActivity : Activity() {
         })
         root.addView(EditText(this).apply {
             hint = "Mag-type dito para i-test"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
             gravity = Gravity.TOP or Gravity.START
         })

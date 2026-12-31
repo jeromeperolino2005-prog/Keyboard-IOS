@@ -1,13 +1,14 @@
 package com.smoothkeys.keyboard
 
+import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.WindowCompat
 
 class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
 
@@ -17,8 +18,6 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
         val v = KeyboardView(this)
         v.listener = this
         v.loadPrefs()
-        v.refreshTheme()
-        updateNavigationBar(v)
         kv = v
         return v
     }
@@ -31,11 +30,23 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
         val v = kv ?: return
         v.refreshTheme()
         v.loadPrefs()
-        updateNavigationBar(v)
         if (!restarting) {
             val cls = info.inputType and InputType.TYPE_MASK_CLASS
             v.resetState(cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         }
+        v.setEnterLabel(enterLabelFor(info))
+        applyNavBar(v)
+        updateShift()
+    }
+
+    // kulayan ang navigation bar sa ilalim para walang itim na guhit
+    private fun applyNavBar(v: KeyboardView) {
+        val w = window?.window ?: return
+        w.navigationBarColor = v.navBarColor
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            w.navigationBarDividerColor = Color.TRANSPARENT
+        }
+        WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightNavigationBars = !v.isNight
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -43,14 +54,42 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
         kv?.cancelAll()
     }
 
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int,
+        newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(
+            oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
+        )
+        updateShift()
+    }
+
     // ------------------------------------------------------------ KeyboardView.Listener
 
     override fun onText(text: String) {
         currentInputConnection?.commitText(text, 1)
+        updateShift()
     }
 
     override fun onBackspace() {
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        updateShift()
+    }
+
+    override fun onEnter() {
+        val info = currentInputEditorInfo
+        if (info == null) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            return
+        }
+        val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        val noAction = info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+        if (noAction || action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        } else {
+            currentInputConnection?.performEditorAction(action)
+        }
     }
 
     override fun onSwitchKeyboard() {
@@ -62,30 +101,25 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
-    override fun onEnter() {
-        if (!sendDefaultEditorAction(true)) {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-        }
-    }
-
     // ------------------------------------------------------------ helpers
 
-    @Suppress("DEPRECATION")
-    private fun updateNavigationBar(keyboard: KeyboardView) {
-        val imeWindow = window.window ?: return
-        val color = keyboard.keyboardBackgroundColor()
-        imeWindow.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        imeWindow.navigationBarColor = color
-        imeWindow.decorView.setBackgroundColor(color)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            imeWindow.isNavigationBarContrastEnforced = false
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val lightNavigationBar = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            val currentFlags = imeWindow.decorView.systemUiVisibility
-            imeWindow.decorView.systemUiVisibility =
-                if (color == 0xFFD5D5DA.toInt()) currentFlags or lightNavigationBar
-                else currentFlags and lightNavigationBar.inv()
+    private fun updateShift() {
+        val info = currentInputEditorInfo ?: return
+        val ic = currentInputConnection ?: return
+        val caps = if (info.inputType != InputType.TYPE_NULL) ic.getCursorCapsMode(info.inputType) else 0
+        kv?.setAutoShift(caps != 0)
+    }
+
+    private fun enterLabelFor(info: EditorInfo): String {
+        if (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return "return"
+        return when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_GO -> "go"
+            EditorInfo.IME_ACTION_SEARCH -> "search"
+            EditorInfo.IME_ACTION_SEND -> "send"
+            EditorInfo.IME_ACTION_NEXT -> "next"
+            EditorInfo.IME_ACTION_DONE -> "done"
+            EditorInfo.IME_ACTION_PREVIOUS -> "prev"
+            else -> "return"
         }
     }
 }
