@@ -1,0 +1,621 @@
+package com.smoothkeys.keyboard
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.util.SparseArray
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+
+private const val T_SPACER = 0
+private const val T_CHAR = 1
+private const val T_SHIFT = 2
+private const val T_DEL = 3
+private const val T_LAYER = 4
+private const val T_SPACE = 5
+private const val T_ENTER = 6
+private const val T_GLOBE = 7
+
+private const val LAYER_LETTERS = 0
+private const val LAYER_NUMBERS = 1
+private const val LAYER_SYMBOLS = 2
+
+// Sukat (dp)
+private const val TOP_STRIP = 52f      // lugar para sa popup bubble ng top row
+private const val ROW_H = 43f
+private const val V_GAP = 9f
+private const val H_GAP = 5.5f
+private const val SIDE = 3.5f
+private const val BOTTOM_PAD = 8f
+private const val KEY_RADIUS = 5.5f
+
+private const val FADE_MS = 90f
+private const val DOUBLE_TAP_SHIFT_MS = 350L
+private const val DEL_FIRST_DELAY = 400L
+
+private class Key(
+    val type: Int,
+    val lower: String,
+    val upper: String,
+    val weight: Float,
+    val target: Int = 0
+) {
+    // visual rect
+    var l = 0f
+    var t = 0f
+    var r = 0f
+    var b = 0f
+
+    // hit rect (walang dead zone sa pagitan ng keys)
+    var hl = 0f
+    var ht = 0f
+    var hr = 0f
+    var hb = 0f
+
+    var pressed = 0
+}
+
+private fun chars(s: String, cased: Boolean = false, weight: Float = 1f): List<Key> =
+    s.map { ch ->
+        val str = ch.toString()
+        Key(T_CHAR, str, if (cased) str.uppercase() else str, weight)
+    }
+
+private fun spacer(w: Float) = Key(T_SPACER, "", "", w)
+
+private fun bottomRow(layerLabel: String, target: Int): List<Key> = listOf(
+    Key(T_LAYER, layerLabel, layerLabel, 1.3f, target),
+    Key(T_GLOBE, "", "", 1.3f),
+    Key(T_SPACE, "space", "space", 4.9f),
+    Key(T_ENTER, "return", "return", 2.5f)
+)
+
+private fun buildLetters(): Array<List<Key>> = arrayOf(
+    chars("qwertyuiop", cased = true),
+    listOf(spacer(0.5f)) + chars("asdfghjkl", cased = true) + listOf(spacer(0.5f)),
+    listOf(spacer(0.1f), Key(T_SHIFT, "", "", 1.4f)) +
+        chars("zxcvbnm", cased = true) +
+        listOf(Key(T_DEL, "", "", 1.4f), spacer(0.1f)),
+    bottomRow("123", LAYER_NUMBERS)
+)
+
+private fun buildNumbers(): Array<List<Key>> = arrayOf(
+    chars("1234567890"),
+    chars("-/:;()$&@\""),
+    listOf(spacer(0.1f), Key(T_LAYER, "#+=", "#+=", 1.4f, LAYER_SYMBOLS)) +
+        chars(".,?!'", weight = 1.4f) +
+        listOf(Key(T_DEL, "", "", 1.4f), spacer(0.1f)),
+    bottomRow("ABC", LAYER_LETTERS)
+)
+
+private fun buildSymbols(): Array<List<Key>> = arrayOf(
+    chars("[]{}#%^*+="),
+    chars("_\\|~<>€£¥•"),
+    listOf(spacer(0.1f), Key(T_LAYER, "123", "123", 1.4f, LAYER_NUMBERS)) +
+        chars(".,?!'", weight = 1.4f) +
+        listOf(Key(T_DEL, "", "", 1.4f), spacer(0.1f)),
+    bottomRow("ABC", LAYER_LETTERS)
+)
+
+/**
+ * iOS-style na keyboard, direct Canvas rendering (walang allocation sa onDraw),
+ * multi-touch, popup bubble na may fade, haptics, shift / caps lock.
+ */
+class KeyboardView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    interface Listener {
+        fun onText(text: String)
+        fun onBackspace()
+        fun onEnter()
+        fun onSwitchKeyboard()
+    }
+
+    var listener: Listener? = null
+    var hapticsEnabled = true
+    var previewEnabled = true
+
+    private val d = resources.displayMetrics.density
+
+    // layouts (rows) para sa geometry, flat arrays para sa draw / hit-test
+    private val layouts: Array<Array<List<Key>>> =
+        arrayOf(buildLetters(), buildNumbers(), buildSymbols())
+    private val flat: Array<Array<Key>> = Array(3) { i ->
+        layouts[i].flatMap { it }.filter { it.type != T_SPACER }.toTypedArray()
+    }
+
+    private val totalHeight = (TOP_STRIP + 4 * ROW_H + 3 * V_GAP + BOTTOM_PAD) * d
+
+    // state
+    private var layer = LAYER_LETTERS
+    private var shiftState = 0          // 0 off, 1 shift, 2 caps lock
+    private var autoShifted = false
+    private var lastShiftTap = 0L
+    private var enterLabel = "return"
+
+    private val active = SparseArray<Key>(4)
+    private var delPointer = -1
+    private var delCount = 0
+    private val ui = Handler(Looper.getMainLooper())
+    private val delRepeat = object : Runnable {
+        override fun run() {
+            if (delPointer == -1) return
+            listener?.onBackspace()
+            delCount++
+            if (delCount % 3 == 0) haptic()
+            ui.postDelayed(this, if (delCount > 12) 35L else 60L)
+        }
+    }
+
+    private var fadeKey: Key? = null
+    private var fadeStart = 0L
+
+    // paints (isang beses lang ginawa)
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 1.7f * d
+    }
+    private val rect = RectF()
+    private val rect2 = RectF()
+    private val fm = Paint.FontMetrics()
+
+    // icons (naka-scale na sa pixels, naka-center sa 0,0)
+    private val shiftIcon = Path()
+    private val delIcon = Path()
+    private val delX = Path()
+
+    // theme
+    private var bgColor = 0
+    private var charColor = 0
+    private var specialColor = 0
+    private var pressedCharColor = 0
+    private var labelColor = 0
+    private var shadowColor = 0
+    private var popupColor = 0
+
+    init {
+        val s = 9f * d
+        shiftIcon.apply {
+            moveTo(0f, -s)
+            lineTo(s, 0.05f * s)
+            lineTo(0.45f * s, 0.05f * s)
+            lineTo(0.45f * s, 0.85f * s)
+            lineTo(-0.45f * s, 0.85f * s)
+            lineTo(-0.45f * s, 0.05f * s)
+            lineTo(-s, 0.05f * s)
+            close()
+        }
+        delIcon.apply {
+            moveTo(-1.1f * s, 0f)
+            lineTo(-0.4f * s, -0.8f * s)
+            lineTo(1.1f * s, -0.8f * s)
+            lineTo(1.1f * s, 0.8f * s)
+            lineTo(-0.4f * s, 0.8f * s)
+            close()
+        }
+        delX.apply {
+            moveTo(0.1f * s, -0.3f * s)
+            lineTo(0.7f * s, 0.3f * s)
+            moveTo(0.1f * s, 0.3f * s)
+            lineTo(0.7f * s, -0.3f * s)
+        }
+        refreshTheme()
+    }
+
+    // ---------------------------------------------------------------- public API
+
+    fun refreshTheme() {
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        if (night) {
+            bgColor = 0xFF1C1C1E.toInt()
+            charColor = 0xFF505052.toInt()
+            specialColor = 0xFF343436.toInt()
+            pressedCharColor = 0xFF6A6A6C.toInt()
+            labelColor = Color.WHITE
+            shadowColor = 0xFF000000.toInt()
+            popupColor = 0xFF6A6A6C.toInt()
+        } else {
+            bgColor = 0xFFD2D5DB.toInt()
+            charColor = Color.WHITE
+            specialColor = 0xFFAAB0BC.toInt()
+            pressedCharColor = 0xFFAAB0BC.toInt()
+            labelColor = Color.BLACK
+            shadowColor = 0xFF8A8D93.toInt()
+            popupColor = Color.WHITE
+        }
+        invalidate()
+    }
+
+    fun loadPrefs() {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        hapticsEnabled = p.getBoolean(PREF_HAPTICS, true)
+        previewEnabled = p.getBoolean(PREF_PREVIEW, true)
+    }
+
+    fun setEnterLabel(s: String) {
+        if (s != enterLabel) {
+            enterLabel = s
+            invalidate()
+        }
+    }
+
+    fun resetState(startOnNumbers: Boolean) {
+        cancelAll()
+        layer = if (startOnNumbers) LAYER_NUMBERS else LAYER_LETTERS
+        shiftState = 0
+        autoShifted = false
+        invalidate()
+    }
+
+    /** Tinatawag ng service: kailangan ba ng capital sa susunod na letra (simula ng sentence, etc.) */
+    fun setAutoShift(on: Boolean) {
+        if (on && shiftState == 0) {
+            shiftState = 1
+            autoShifted = true
+            invalidate()
+        } else if (!on && shiftState == 1 && autoShifted) {
+            shiftState = 0
+            autoShifted = false
+            invalidate()
+        }
+    }
+
+    fun cancelAll() {
+        stopRepeat()
+        for (i in 0 until active.size()) active.valueAt(i).pressed = 0
+        active.clear()
+        fadeKey = null
+        invalidate()
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), totalHeight.toInt())
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        layoutKeys(w.toFloat())
+    }
+
+    private fun layoutKeys(w: Float) {
+        val side = SIDE * d
+        val unit = (w - 2 * side) / 10f
+        val hGap = H_GAP * d
+        val rowH = ROW_H * d
+        val vGap = V_GAP * d
+        val top = TOP_STRIP * d
+
+        for (layout in layouts) {
+            for (ri in layout.indices) {
+                val row = layout[ri]
+                val rt = top + ri * (rowH + vGap)
+                val rb = rt + rowH
+                var x = side
+                var first: Key? = null
+                var last: Key? = null
+                for (k in row) {
+                    val x1 = x + k.weight * unit
+                    if (k.type != T_SPACER) {
+                        k.l = x + hGap / 2f
+                        k.r = x1 - hGap / 2f
+                        k.t = rt
+                        k.b = rb
+                        k.hl = x
+                        k.hr = x1
+                        k.ht = if (ri == 0) rt - 10f * d else rt - vGap / 2f
+                        k.hb = if (ri == layout.lastIndex) totalHeight else rb + vGap / 2f
+                        if (first == null) first = k
+                        last = k
+                    }
+                    x = x1
+                }
+                first?.hl = 0f
+                last?.hr = w
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- drawing
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(bgColor)
+
+        val keys = flat[layer]
+        for (i in keys.indices) drawKey(c, keys[i])
+
+        if (previewEnabled) {
+            for (i in 0 until active.size()) {
+                val k = active.valueAt(i)
+                if (k.type == T_CHAR) drawBubble(c, k, 1f)
+            }
+            val fk = fadeKey
+            if (fk != null) {
+                val a = 1f - (SystemClock.uptimeMillis() - fadeStart) / FADE_MS
+                if (a > 0f) {
+                    drawBubble(c, fk, a)
+                    postInvalidateOnAnimation()
+                } else {
+                    fadeKey = null
+                }
+            }
+        }
+    }
+
+    private fun colorA(color: Int, a: Float): Int =
+        (color and 0x00FFFFFF) or ((Color.alpha(color) * a).toInt() shl 24)
+
+    private fun label(c: Canvas, s: String, cx: Float, cy: Float, size: Float, color: Int) {
+        textPaint.textSize = size
+        textPaint.color = color
+        textPaint.getFontMetrics(fm)
+        c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+    }
+
+    private fun drawKey(c: Canvas, k: Key) {
+        val pressed = k.pressed > 0
+        val special = k.type != T_CHAR && k.type != T_SPACE
+        val shiftOn = k.type == T_SHIFT && shiftState > 0
+
+        var fill = if (special) specialColor else charColor
+        if (pressed) fill = if (special) charColor else pressedCharColor
+        if (shiftOn) fill = Color.WHITE
+        val ink = if (shiftOn) Color.BLACK else labelColor
+
+        val radius = KEY_RADIUS * d
+        rect.set(k.l, k.t, k.r, k.b)
+
+        // anino sa ilalim, parang iOS
+        rect.offset(0f, 1.2f * d)
+        fillPaint.color = colorA(shadowColor, if (shadowColor == 0xFF000000.toInt()) 0.55f else 0.65f)
+        c.drawRoundRect(rect, radius, radius, fillPaint)
+        rect.offset(0f, -1.2f * d)
+
+        fillPaint.color = fill
+        c.drawRoundRect(rect, radius, radius, fillPaint)
+
+        val cx = (k.l + k.r) / 2f
+        val cy = (k.t + k.b) / 2f
+        when (k.type) {
+            T_CHAR -> label(c, if (shiftState > 0) k.upper else k.lower, cx, cy, 23f * d, labelColor)
+            T_SPACE -> label(c, "space", cx, cy, 15f * d, labelColor)
+            T_ENTER -> label(c, enterLabel, cx, cy, 16f * d, labelColor)
+            T_LAYER -> label(c, k.lower, cx, cy, 16f * d, labelColor)
+            T_SHIFT -> {
+                c.save()
+                c.translate(cx, cy - 1f * d)
+                if (shiftState > 0) {
+                    fillPaint.color = ink
+                    c.drawPath(shiftIcon, fillPaint)
+                    if (shiftState == 2) {
+                        c.drawRect(-4f * d, 9.4f * d, 4f * d, 10.9f * d, fillPaint)
+                    }
+                } else {
+                    strokePaint.color = ink
+                    c.drawPath(shiftIcon, strokePaint)
+                }
+                c.restore()
+            }
+            T_DEL -> {
+                c.save()
+                c.translate(cx, cy)
+                strokePaint.color = ink
+                c.drawPath(delIcon, strokePaint)
+                c.drawPath(delX, strokePaint)
+                c.restore()
+            }
+            T_GLOBE -> {
+                val s = 9f * d
+                c.save()
+                c.translate(cx, cy)
+                strokePaint.color = ink
+                strokePaint.strokeWidth = 1.5f * d
+                c.drawCircle(0f, 0f, s, strokePaint)
+                rect2.set(-0.42f * s, -s, 0.42f * s, s)
+                c.drawOval(rect2, strokePaint)
+                c.drawLine(-s, 0f, s, 0f, strokePaint)
+                strokePaint.strokeWidth = 1.7f * d
+                c.restore()
+            }
+        }
+    }
+
+    private fun drawBubble(c: Canvas, k: Key, a: Float) {
+        val kw = k.r - k.l
+        val extra = kw * 0.30f
+        val edge = 2f * d
+        var bl = k.l - extra
+        var br = k.r + extra
+        if (bl < edge) {
+            br += edge - bl
+            bl = edge
+        }
+        if (br > width - edge) {
+            bl -= br - (width - edge)
+            br = width - edge
+        }
+        val bt = k.t - 50f * d
+        val bb = k.t + 2f * d
+        val r1 = 10f * d
+        val r2 = KEY_RADIUS * d
+        val neckTop = bb - 14f * d
+        val shadowDy = 1.5f * d
+
+        // anino
+        fillPaint.color = colorA(shadowColor, 0.45f * a)
+        rect.set(bl, bt + shadowDy, br, bb + shadowDy)
+        c.drawRoundRect(rect, r1, r1, fillPaint)
+        rect.set(k.l, neckTop + shadowDy, k.r, k.b + shadowDy)
+        c.drawRoundRect(rect, r2, r2, fillPaint)
+
+        // katawan ng bubble + leeg (iisang kulay, kaya magkadugtong)
+        fillPaint.color = colorA(popupColor, a)
+        rect.set(bl, bt, br, bb)
+        c.drawRoundRect(rect, r1, r1, fillPaint)
+        rect.set(k.l, neckTop, k.r, k.b)
+        c.drawRoundRect(rect, r2, r2, fillPaint)
+
+        label(
+            c,
+            if (shiftState > 0) k.upper else k.lower,
+            (bl + br) / 2f,
+            bt + (k.t - bt) / 2f,
+            32f * d,
+            colorA(labelColor, a)
+        )
+    }
+
+    // ---------------------------------------------------------------- touch
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = e.actionIndex
+                onDown(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until e.pointerCount) onMove(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = e.actionIndex
+                onUp(e.getPointerId(i), e.getX(i), e.getY(i), false)
+            }
+            MotionEvent.ACTION_CANCEL -> cancelAll()
+        }
+        return true
+    }
+
+    private fun findKey(x: Float, y: Float): Key? {
+        val keys = flat[layer]
+        for (i in keys.indices) {
+            val k = keys[i]
+            if (x >= k.hl && x < k.hr && y >= k.ht && y < k.hb) return k
+        }
+        return null
+    }
+
+    private fun onDown(id: Int, x: Float, y: Float) {
+        val k = findKey(x, y) ?: return
+        active.put(id, k)
+        k.pressed++
+        if (fadeKey === k) fadeKey = null
+        haptic()
+        if (k.type == T_DEL) {
+            delPointer = id
+            delCount = 0
+            listener?.onBackspace()
+            ui.postDelayed(delRepeat, DEL_FIRST_DELAY)
+        }
+        invalidate()
+    }
+
+    private fun onMove(id: Int, x: Float, y: Float) {
+        val old = active.get(id) ?: return
+        if (old.type == T_DEL) return
+        val k = findKey(x, y) ?: return
+        if (k !== old) {
+            old.pressed = maxOf(0, old.pressed - 1)
+            if (old.type == T_CHAR) startFade(old)
+            k.pressed++
+            active.put(id, k)
+            if (fadeKey === k) fadeKey = null
+            invalidate()
+        }
+    }
+
+    private fun onUp(id: Int, x: Float, y: Float, cancel: Boolean) {
+        val old = active.get(id) ?: return
+        active.remove(id)
+        old.pressed = maxOf(0, old.pressed - 1)
+
+        if (old.type == T_DEL) {
+            if (id == delPointer) stopRepeat()
+            invalidate()
+            return
+        }
+        if (old.type == T_CHAR) startFade(old)
+        if (!cancel) commit(findKey(x, y) ?: old)
+        invalidate()
+    }
+
+    private fun startFade(k: Key) {
+        if (!previewEnabled) return
+        fadeKey = k
+        fadeStart = SystemClock.uptimeMillis()
+    }
+
+    private fun stopRepeat() {
+        delPointer = -1
+        ui.removeCallbacks(delRepeat)
+    }
+
+    private fun commit(k: Key) {
+        when (k.type) {
+            T_CHAR -> {
+                val s = if (shiftState > 0) k.upper else k.lower
+                if (shiftState == 1) {
+                    shiftState = 0
+                    autoShifted = false
+                }
+                listener?.onText(s)
+            }
+            // tapat lang: space = isang space, wala nang kusang dagdag
+            T_SPACE -> listener?.onText(" ")
+            T_ENTER -> listener?.onEnter()
+            T_GLOBE -> listener?.onSwitchKeyboard()
+            T_SHIFT -> toggleShift()
+            T_LAYER -> {
+                cancelAll()
+                layer = k.target
+            }
+        }
+    }
+
+    private fun toggleShift() {
+        val now = SystemClock.uptimeMillis()
+        shiftState = when {
+            shiftState == 2 -> 0
+            shiftState == 1 && now - lastShiftTap < DOUBLE_TAP_SHIFT_MS -> 2
+            shiftState == 1 -> 0
+            else -> 1
+        }
+        lastShiftTap = now
+        autoShifted = false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun haptic() {
+        if (hapticsEnabled) {
+            performHapticFeedback(
+                HapticFeedbackConstants.KEYBOARD_TAP,
+                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+            )
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopRepeat()
+        super.onDetachedFromWindow()
+    }
+}
