@@ -3,6 +3,8 @@ package com.smoothkeys.keyboard
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -13,6 +15,8 @@ import androidx.core.view.WindowCompat
 class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private var kv: KeyboardView? = null
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val shiftRunnable = Runnable { updateShiftNow() }
 
     override fun onCreateInputView(): View {
         val v = KeyboardView(this)
@@ -103,7 +107,13 @@ class SmoothKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     // ------------------------------------------------------------ helpers
 
+    // pinagsasama ang sunod-sunod na tawag para hindi bumagal ang pag-type (binder call ang getCursorCapsMode)
     private fun updateShift() {
+        uiHandler.removeCallbacks(shiftRunnable)
+        uiHandler.postDelayed(shiftRunnable, 40L)
+    }
+
+    private fun updateShiftNow() {
         val info = currentInputEditorInfo ?: return
         val ic = currentInputConnection ?: return
         val caps = if (info.inputType != InputType.TYPE_NULL) ic.getCursorCapsMode(info.inputType) else 0

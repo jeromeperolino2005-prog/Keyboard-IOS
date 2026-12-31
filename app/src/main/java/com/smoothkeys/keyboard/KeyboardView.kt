@@ -72,6 +72,7 @@ private class Key(
 
     var pressed = 0
     var anim = 0f   // 0..1, makinis na press animation
+    var bubbleUpper = false
 }
 
 private fun chars(s: String, cased: Boolean = false, weight: Float = 1f): List<Key> =
@@ -281,6 +282,7 @@ class KeyboardView @JvmOverloads constructor(
     private val rect2 = RectF()
     private val fm = Paint.FontMetrics()
     private var hiShader: Shader? = null
+    private var rimShader: Shader? = null
 
     // icons (naka-scale na sa pixels, naka-center sa 0,0)
     private val shiftIcon = Path()
@@ -341,8 +343,8 @@ class KeyboardView @JvmOverloads constructor(
         val bgTop: Int
         val bgBottom: Int
         if (night) {
-            bgTop = 0xFF2A2A2E.toInt()
-            bgBottom = 0xFF161618.toInt()
+            bgTop = 0xFF2B2D3A.toInt()
+            bgBottom = 0xFF17171C.toInt()
             charColor = 0xFF4C4C50.toInt()
             specialColor = 0xFF333337.toInt()
             pressedCharColor = 0xFF6E6E73.toInt()
@@ -357,9 +359,16 @@ class KeyboardView @JvmOverloads constructor(
                 floatArrayOf(0f, 0.35f, 0.62f, 1f),
                 Shader.TileMode.CLAMP
             )
+            // rim light: maliwanag sa taas na gilid, may kaunting kislap sa baba
+            rimShader = LinearGradient(
+                0f, 0f, 0f, ROW_H * d,
+                intArrayOf(0x8CFFFFFF.toInt(), 0x22FFFFFF, 0x14FFFFFF, 0x44FFFFFF),
+                floatArrayOf(0f, 0.3f, 0.7f, 1f),
+                Shader.TileMode.CLAMP
+            )
         } else {
-            bgTop = 0xFFE6E9EF.toInt()
-            bgBottom = 0xFFCFD3DB.toInt()
+            bgTop = 0xFFE4E9F4.toInt()
+            bgBottom = 0xFFCDD3E0.toInt()
             charColor = 0xFFFDFDFE.toInt()
             specialColor = 0xFFB4BAC6.toInt()
             pressedCharColor = 0xFFB4BAC6.toInt()
@@ -373,11 +382,19 @@ class KeyboardView @JvmOverloads constructor(
                 floatArrayOf(0f, 0.35f, 0.62f, 1f),
                 Shader.TileMode.CLAMP
             )
+            rimShader = LinearGradient(
+                0f, 0f, 0f, ROW_H * d,
+                intArrayOf(0xFFFFFFFF.toInt(), 0x66FFFFFF, 0x14000000, 0x2A000000),
+                floatArrayOf(0f, 0.3f, 0.7f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
         navBarColor = bgBottom
         bgPaint.shader = LinearGradient(0f, 0f, 0f, totalHeight, bgTop, bgBottom, Shader.TileMode.CLAMP)
         hiPaint.shader = hiShader
         borderPaint.color = borderColor
+        borderPaint.shader = rimShader
+        borderPaint.strokeWidth = 1.3f * d
         invalidate()
     }
 
@@ -595,8 +612,13 @@ class KeyboardView @JvmOverloads constructor(
         c.restore()
 
         // manipis na gilid
-        rect.inset(0.5f * d, 0.5f * d)
+        rect.inset(0.6f * d, 0.6f * d)
+        c.save()
+        c.translate(0f, k.t)
+        rect.offset(0f, -k.t)
         c.drawRoundRect(rect, radius, radius, borderPaint)
+        rect.offset(0f, k.t)
+        c.restore()
 
         val cx = (k.l + k.r) / 2f
         val cy = (k.t + k.b) / 2f
@@ -711,7 +733,7 @@ class KeyboardView @JvmOverloads constructor(
 
         label(
             c,
-            if (shiftState > 0) k.upper else k.lower,
+            if (k.bubbleUpper) k.upper else k.lower,
             (bl + br) / 2f,
             bt + (k.t - bt) / 2f,
             32f * d,
@@ -904,6 +926,10 @@ class KeyboardView @JvmOverloads constructor(
         k.pressed++
         if (fadeKey === k) fadeKey = null
         haptic()
+        if (k.type == T_CHAR || k.type == T_SPACE) {
+            k.bubbleUpper = shiftState > 0
+            commit(k)
+        }
         if (k.type == T_DEL) {
             delPointer = id
             delCount = 0
@@ -915,7 +941,7 @@ class KeyboardView @JvmOverloads constructor(
 
     private fun onMove(id: Int, x: Float, y: Float) {
         val old = active.get(id) ?: return
-        if (old.type == T_DEL) return
+        if (old.type == T_DEL || old.type == T_CHAR || old.type == T_SPACE) return
         val k = findKey(x, y) ?: return
         if (k !== old) {
             old.pressed = maxOf(0, old.pressed - 1)
@@ -938,7 +964,7 @@ class KeyboardView @JvmOverloads constructor(
             return
         }
         if (old.type == T_CHAR) startFade(old)
-        if (!cancel) commit(findKey(x, y) ?: old)
+        if (!cancel && old.type != T_CHAR && old.type != T_SPACE) commit(findKey(x, y) ?: old)
         kickAnimation()
     }
 
